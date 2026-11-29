@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=944">
+<title>YTdown</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ── 列表卡 ───────────────────────────────────────── -->
+  <section class="listcard" id="listcard">
+
+    <header class="lhead" id="lhead" hidden>
+      <div class="cover" id="cover"></div>
+      <div class="hinfo">
+        <div class="htitle" id="htitle">—</div>
+        <div class="hmeta">
+          <span id="hcount">共 0 集</span>
+          <span class="dot">·</span>
+          <span>可选最高 <b id="hmax">—</b></span>
+          <span class="dot">·</span>
+          <span>频道 <b id="hup">—</b></span>
+          <span class="hvip" id="hvip" hidden></span>
+        </div>
+      </div>
+      <div class="hload" id="hload" hidden>正在读取画质 0/0</div>
+    </header>
+
+    <div class="thead" id="thead" hidden>
+      <span class="c-sel"><i class="chk" id="selall" role="checkbox" tabindex="0" aria-label="全选"></i></span>
+      <span class="c-idx">序号</span>
+      <span class="c-title">标题</span>
+      <span class="c-q"><button class="qall" id="qall" type="button">画质 <u>▾</u></button></span>
+      <span class="c-code">编码</span>
+      <span class="c-br">码率</span>
+      <span class="c-size">预估大小</span>
+      <span class="c-st">下载状态</span>
+    </div>
+
+    <div class="tbody" id="tbody" hidden></div>
+
+    <div class="empty" id="empty">
+      <div class="empty-in">
+        <div class="empty-title">键入视频链接，点击「解析」</div>
+        <div class="empty-sub">支持 单视频 / 播放列表 / Shorts</div>
+        <div class="empty-ex">例：youtube.com/watch?v=xxxxxxxxxxx</div>
+      </div>
+    </div>
+
+    <div class="fade" id="fade" hidden></div>
+  </section>
+
+  <!-- ── 依赖提示条（只在缺 exe 时出现） ───────────────── -->
+  <div class="depbar" id="depbar" hidden>
+    <span class="deptxt" id="deptxt"></span>
+    <span class="depsp"></span>
+    <button class="btn ghost depbtn" id="depretry" type="button">重试</button>
+  </div>
+
+  <!-- ── 进度行 ───────────────────────────────────────── -->
+  <div class="progline">
+    <div class="prog"><div class="fill" id="pfill"><span class="ppct" id="ppct"></span></div></div>
+    <div class="pstat" id="pstat">等待开始</div>
+    <div class="psel" id="psel">已选 0 集 · 预估 —</div>
+    <button class="btn primary b-main" id="bdown" type="button" disabled>下载选中项</button>
+    <button class="btn b-stop" id="bstop" type="button" disabled>停止</button>
+    <button class="btn ghost b-cancel" id="bcancel" type="button" hidden>取消</button>
+  </div>
+
+  <!-- ── 底部 ─────────────────────────────────────────── -->
+  <div class="bottom">
+    <div class="bcard lcard">
+      <input class="url" id="iurl" type="text" placeholder="输入 YouTube 链接" spellcheck="false">
+      <button class="btn primary b-parse" id="bparse" type="button">解析</button>
+    </div>
+
+    <div class="bcard rcard">
+      <div class="rline">
+        <label class="ck"><i class="sw" id="ckproxy"></i>启用代理</label>
+        <label class="ck"><i class="sw" id="ckcover"></i>保存封面</label>
+        <span class="lbl">封装</span>
+        <button class="dd" id="ddfmt" type="button">mp4（推荐）<u>▾</u></button>
+        <span class="spacer"></span>
+      </div>
+      <div class="rline">
+        <span class="lbl l52">保存路径</span>
+        <input class="path" id="ipath" type="text" spellcheck="false" placeholder="选择保存位置">
+        <button class="fol" id="bfol" type="button" title="打开保存目录">
+          <img src="/assets/folder.png" alt="">
+        </button>
+      </div>
+    </div>
+  </div>
+
+<!-- ── 选文件夹（页内自绘，不弹系统对话框） ────────────── -->
+<div class="modal" id="mdir" hidden>
+  <div class="mbox mbox-d">
+    <div class="mttl">选择保存位置</div>
+    <input class="dpath" id="dpath" type="text" spellcheck="false" autocomplete="off">
+    <div class="dtip" id="dtip">可直接改路径，回车跳转</div>
+    <div class="dwrap"><div class="dtree" id="dtree"></div></div>
+    <div class="dmenu" id="dmenu" hidden></div>
+    <div class="mfoot">
+      <button class="btn ghost dtool" id="dmkdir" type="button">新建文件夹</button>
+      <button class="btn ghost dtool" id="drename" type="button">重命名</button>
+      <span class="dspace"></span>
+      <button class="btn ghost" id="dcancel" type="button">取消</button>
+      <button class="btn primary" id="dok" type="button">用这个文件夹</button>
+    </div>
+  </div>
+</div>
+
+</div><!-- /#app -->
+
+<script src="/app.js"></script>
+</body>
+</html>

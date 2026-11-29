@@ -1,0 +1,8 @@
+{
+  "id": "ytdown",
+  "name": "YTdown",
+  "entry": "run.bat",
+  "version": "1.0.0",
+  "description": "YouTube 视频 / 播放列表 / Shorts 下载器，最高 1080p60，多线程分段下载与断点续传",
+  "icon": "assets/icon.png"
+}

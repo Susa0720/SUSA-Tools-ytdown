@@ -1,0 +1,25 @@
+# --- 构建产物（发布用，不进仓库） ---
+dist/
+
+# --- 自带的运行时（yt-dlp / ffmpeg / node / python，200+ MB，只进 Release 附件） ---
+src/bin/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- 开发中间产物 ---
+src/_tmp/
+*.log
+*.tmp
+
+# --- 本机个人数据（正常情况下在 %LOCALAPPDATA%\ytdown\，这里兜一手） ---
+settings.json
+*.env
+
+# --- 编辑器 / 系统 ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
