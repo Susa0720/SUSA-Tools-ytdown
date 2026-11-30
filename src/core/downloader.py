@@ -377,12 +377,29 @@ class Engine:
         if self.pause.is_set():
             raise _Paused()
 
+        def short():
+            """还差哪些段（大小不符也算差）。"""
+            out = []
+            for i, sp in enumerate(spans):
+                cf = "%s.c%d" % (path, i)
+                need = sp[1] - sp[0] + 1
+                if not os.path.isfile(cf) or os.path.getsize(cf) != need:
+                    out.append(i)
+            return out
+
+        bad = short()
+        if bad:                                  # 有缺就只补这几段，再跑一轮
+            with ThreadPoolExecutor(max_workers=CHUNKS) as pool:
+                list(pool.map(worker, [(i, spans[i]) for i in bad]))
+            if self.stop.is_set():
+                raise _Aborted()
+            if self.pause.is_set():
+                raise _Paused()
+            bad = short()
+
         # 全部到位才拼接转正，中途留下的仍是 .cN
-        for i, sp in enumerate(spans):
-            cf = "%s.c%d" % (path, i)
-            need = sp[1] - sp[0] + 1
-            if not os.path.isfile(cf) or os.path.getsize(cf) != need:
-                raise RuntimeError("分段不完整（第 %d 段）" % i)
+        if bad:
+            raise RuntimeError("分段不完整（第 %d 段，共 %d 段未完成）" % (bad[0], len(bad)))
 
         tmp = path + ".cat"
         with open(tmp, "wb") as out:
@@ -399,41 +416,61 @@ class Engine:
                 pass
 
     def _pull(self, stream, urls, idx, span, path, job):
+        """下一段：段内续传 + 最多 3 轮重试，断连不再让整单失败。"""
         a, b = span
         need = b - a + 1
         cf = "%s.c%d" % (path, idx)
-        if os.path.isfile(cf) and os.path.getsize(cf) == need:
-            return
-        for url in urls:
+
+        for round_no in range(3):
             if self.stop.is_set() or self.pause.is_set():
                 return
-            h = self._hdrs(stream)
-            h["Range"] = "bytes=%d-%d" % (a, b)
-            try:
-                r = net.sess().get(url, headers=h, timeout=25, stream=True,
-                                   proxies=net._proxies())
-                if r.status_code not in (200, 206):
-                    continue
-                with open(cf, "wb") as f:
-                    left = need
-                    for buf in r.iter_content(BUF):
-                        if not buf:
-                            continue
-                        if self.stop.is_set() or self.pause.is_set():
-                            return
-                        if left <= 0:
-                            break
-                        if len(buf) > left:
-                            buf = buf[:left]
-                        f.write(buf)
-                        left -= len(buf)
-                        self._count(len(buf), job)
-                if left <= 0 and os.path.getsize(cf) == need:
-                    return
-            except (_Aborted, _Paused):
+            have = os.path.getsize(cf) if os.path.isfile(cf) else 0
+            if have > need:                       # 上次写坏了，从零重来
+                try:
+                    os.remove(cf)
+                except OSError:
+                    pass
+                have = 0
+            if have == need:
                 return
-            except Exception:
-                continue
+            for url in urls:
+                if self.stop.is_set() or self.pause.is_set():
+                    return
+                h = self._hdrs(stream)
+                h["Range"] = "bytes=%d-%d" % (a + have, b)
+                try:
+                    r = net.sess().get(url, headers=h, timeout=25, stream=True,
+                                       proxies=net._proxies())
+                    if r.status_code not in (200, 206):
+                        continue
+                    with open(cf, "ab") as f:
+                        left = need - have
+                        for buf in r.iter_content(BUF):
+                            if not buf:
+                                continue
+                            if self.stop.is_set() or self.pause.is_set():
+                                return
+                            if left <= 0:
+                                break
+                            if len(buf) > left:
+                                buf = buf[:left]
+                            f.write(buf)
+                            left -= len(buf)
+                            self._count(len(buf), job)
+                    if os.path.getsize(cf) == need:
+                        return
+                except (_Aborted, _Paused):
+                    return
+                except Exception:
+                    pass
+                have = os.path.getsize(cf) if os.path.isfile(cf) else 0
+                if have >= need:
+                    return
+            # 两轮之间退避：1s / 2s / 4s，按 0.25s 粒度切，随时可被打断
+            for _ in range(4 * (1 << round_no)):
+                if self.stop.is_set() or self.pause.is_set():
+                    return
+                time.sleep(0.25)
         return
 
     def _count(self, n, job):

@@ -75,6 +75,8 @@ def _friendly(err):
         return "缺少 node.exe，放回 bin\\ 目录后点重试"
     if "not a bot" in low or "confirm you" in low:
         return "被 YouTube 判成机器人（请求太密），歇一会儿再试"
+    if "unviewable" in low:
+        return "这是 YouTube 自动生成的 Mix / 电台列表（list=RD…），列不出来；贴带 v= 的完整链接，或只贴单个视频"
     if "private video" in low or "sign in" in low or "confirm your age" in low:
         return "视频不公开或需要登录，本工具不做登录"
     if "not available in your country" in low or "geo" in low and "restrict" in low:
@@ -195,8 +197,19 @@ def _video_id(url):
     return m.group(1) if m else ""
 
 
+def _is_radio_list(url):
+    """RD 开头的是 YouTube 自动生成的 Mix / 电台列表（RDxxx、RDMM、RDCMUC…）。
+
+    这类列表 yt-dlp 打不开，YouTube 直接回 `This playlist type is unviewable`，
+    所以不能当普通播放列表去列条目。
+    """
+    return _list_id(url).startswith("RD")
+
+
 def _looks_like_playlist(url):
-    """带 list= 就算播放列表，不管有没有 v=。"""
+    """带 list= 就算播放列表，不管有没有 v=；电台列表有 v= 时按单视频。"""
+    if _is_radio_list(url) and _video_id(url):
+        return False
     return bool(_list_id(url)) or "/playlist" in url.lower()
 
 
@@ -205,6 +218,36 @@ def _entry_url(e):
     if not u and e.get("id"):
         u = "https://www.youtube.com/watch?v=" + e["id"]
     return u
+
+
+def _jpg_thumb(u):
+    """封面统一换成 jpg。
+
+    yt-dlp 给的最高档常常是 `vi_webp/.../maxresdefault.webp`，
+    箱子里的 QtWebEngine 渲染 webp 背景图会空白，而 jpg 那一档同样存在。
+    """
+    u = (u or "").replace("/vi_webp/", "/vi/")
+    return u[:-5] + ".jpg" if u.endswith(".webp") else u
+
+
+def _parse_single(url):
+    """单视频（含 Shorts）。"""
+    info = _run(url)
+    if not info.get("formats"):
+        raise ParseError("没有拿到可下载的格式")
+
+    row, streams = _quality(info)
+    model = {"kind": "shorts" if "/shorts/" in url else "video",
+             "title": info.get("title") or "",
+             "up": info.get("uploader") or info.get("channel") or "",
+             "cover": _jpg_thumb(info.get("thumbnail")),
+             "total": 1, "vipCount": 0, "url": url,
+             "items": [{"i": 0, "idx": 1,
+                        "title": info.get("title") or "",
+                        "duration": info.get("duration") or 0,
+                        "id": info.get("id") or "",
+                        "url": info.get("webpage_url") or url}]}
+    return model, {0: (row, streams)}
 
 
 def parse(url):
@@ -216,7 +259,13 @@ def parse(url):
     if _looks_like_playlist(url):
         lid = _list_id(url)
         target = ("https://www.youtube.com/playlist?list=" + lid) if lid else url
-        info = _run(target, flat=True)
+        try:
+            info = _run(target, flat=True)
+        except ParseError:
+            # 列表打不开但链接里有 v=（私密列表、被删的列表…）→ 退回单视频
+            if _video_id(url):
+                return _parse_single(url)
+            raise
         cur = _video_id(url)
         entries = [e for e in (info.get("entries") or []) if e]
         items = []
@@ -239,27 +288,12 @@ def parse(url):
         model = {"kind": "playlist",
                  "title": info.get("title") or "",
                  "up": info.get("uploader") or info.get("channel") or "",
-                 "cover": cover,
+                 "cover": _jpg_thumb(cover),
                  "total": len(items), "vipCount": 0, "url": url,
                  "cur": cur, "items": items}
         return model, {}
 
-    info = _run(url)
-    if not info.get("formats"):
-        raise ParseError("没有拿到可下载的格式")
-
-    row, streams = _quality(info)
-    model = {"kind": "shorts" if "/shorts/" in url else "video",
-             "title": info.get("title") or "",
-             "up": info.get("uploader") or info.get("channel") or "",
-             "cover": info.get("thumbnail") or "",
-             "total": 1, "vipCount": 0, "url": url,
-             "items": [{"i": 0, "idx": 1,
-                        "title": info.get("title") or "",
-                        "duration": info.get("duration") or 0,
-                        "id": info.get("id") or "",
-                        "url": info.get("webpage_url") or url}]}
-    return model, {0: (row, streams)}
+    return _parse_single(url)
 
 
 def probe(url):

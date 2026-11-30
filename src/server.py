@@ -12,6 +12,7 @@
 任何时刻被杀都不能坏数据：写盘一律 临时文件 + os.replace。
 """
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -35,13 +36,44 @@ from core import youtube              # noqa: E402
 from core import settings as bset     # noqa: E402
 from core import downloader           # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # 单用户本地工具：解析结果放在全局，一次只服务一个任务
 STATE = {"model": None, "lock": threading.Lock(),
          "rows": {}, "streams": {}, "urls": [], "gen": 0}
 
 PREFETCH_WORKERS = 3          # 播放列表预取并发；再高 YouTube 就判机器人了
+
+
+def _fetch_img(url, rounds=4):
+    """拉一张封面图。有代理时 i.ytimg.com 的 TLS 握手会偶发断，多试几次基本就过。"""
+    last = ""
+    for attempt in range(rounds):
+        try:
+            r = net.get(url, timeout=12, stream=True)
+            if r.status_code == 200:
+                return r.headers.get("Content-Type") or "image/jpeg", r.content
+            last = "upstream %d" % r.status_code
+        except Exception as exc:
+            last = str(exc)
+        time.sleep(0.15 * (attempt + 1))
+    log("img proxy fail", url, last)
+    return None
+
+
+def _warm_cover(url):
+    """解析完就先把封面拉进缓存，页面渲染时直接命中。"""
+    try:
+        cache = Handler.IMG_CACHE
+        if url in cache or len(cache) >= Handler.IMG_CACHE_MAX:
+            return
+        got = _fetch_img(url)
+        if got:
+            if len(cache) >= Handler.IMG_CACHE_MAX:
+                cache.clear()
+            cache[url] = got
+    except Exception:
+        pass
 
 
 def _prefetch(gen, urls):
@@ -429,6 +461,11 @@ class Handler(BaseHTTPRequestHandler):
             gen = STATE["gen"]
         log("parse", model["kind"], model["total"], "items")
 
+        # 封面先预热进缓存：页面渲染时直接命中，不必现拉（代理链偶发握手失败就白框）
+        cv = model.get("cover") or ""
+        if cv:
+            threading.Thread(target=_warm_cover, args=(cv,), daemon=True).start()
+
         # 播放列表：后台把每条的画质都解析出来，边解析边填列表
         if len(urls) > len(rows):
             threading.Thread(target=_prefetch, args=(gen, urls), daemon=True).start()
@@ -503,6 +540,11 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._text(404, "not found")
 
+    # 封面缓存：同一张图只拉一次。有代理环境下 ytimg 的 TLS 握手会偶发断，
+    # 命中缓存就不再冒这个险。封面几百 KB，超上限整批清空即可，不做 LRU。
+    IMG_CACHE = {}
+    IMG_CACHE_MAX = 64
+
     def _api_img(self, query):
         """封面图代理。
         YouTube 缩略图直连没问题，但走这里能统一走代理开关，
@@ -517,15 +559,17 @@ class Handler(BaseHTTPRequestHandler):
         if not any(host == d or host.endswith("." + d) for d in allowed):
             return self._text(403, "host not allowed")
 
-        try:
-            r = net.get(url, timeout=12, stream=True)
-            if r.status_code != 200:
-                return self._text(502, "upstream %d" % r.status_code)
-            body = r.content
-            ctype = r.headers.get("Content-Type") or "image/jpeg"
-        except Exception as exc:
-            log("img proxy fail", exc)
-            return self._text(502, "fetch error")
+        hit = self.IMG_CACHE.get(url)
+        if hit:
+            ctype, body = hit
+        else:
+            got = _fetch_img(url)
+            if not got:
+                return self._text(502, "fetch error")
+            ctype, body = got
+            if len(self.IMG_CACHE) >= self.IMG_CACHE_MAX:
+                self.IMG_CACHE.clear()
+            self.IMG_CACHE[url] = (ctype, body)
 
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -569,6 +613,13 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        """前端轮询把连接一断就关很常见，别把 ConnectionReset 当异常写进日志。"""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def _watch_stdin(stop_event, started_at):
@@ -617,6 +668,27 @@ def _watch_parent(stop_event, ppid):
             k32.CloseHandle(h)
 
 
+def _setup_log_file():
+    """日志落到用户目录，文件名按安装目录区分。
+
+    同一台机可能同时装着试装区、dist、箱内三份副本；若都往同一个
+    tool.log 追加，会互相占用导致后起的进程起不来。用目录哈希分开。
+    """
+    try:
+        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ytdown")
+        os.makedirs(base, exist_ok=True)
+        key = hashlib.sha1(os.path.abspath(BASE).encode("utf-8")).hexdigest()[:8]
+        path = os.path.join(base, "tool-%s.log" % key)
+        if os.path.isfile(path) and os.path.getsize(path) >= 2 * 1024 * 1024:
+            try:
+                os.replace(path, os.path.join(base, "tool-%s.1.log" % key))
+            except OSError:
+                pass
+        sys.stderr = open(path, "a", encoding="utf-8", errors="replace", buffering=1)
+    except Exception:
+        pass
+
+
 def main():
     # 1) 先绑定监听，拿到系统分配的端口
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -628,6 +700,9 @@ def main():
     # 2) 只打印这一行，然后 stdout 永久静默
     sys.stdout.write("PORT=%d\n" % port)
     sys.stdout.flush()
+
+    # 3) 之后所有输出（stderr 与 stdout）都进日志文件
+    _setup_log_file()
     sys.stdout = sys.stderr
 
     log("v%s listening on 127.0.0.1:%d" % (VERSION, port))
