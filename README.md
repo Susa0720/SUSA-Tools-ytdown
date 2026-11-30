@@ -1,4 +1,4 @@
-# YTdown
+# YouTube解析（YTdown）
 
 YouTube 视频 / 播放列表 / Shorts 下载器，最高 1080p60，多线程分片下载 + 断点续传。搭配 [SUSA Toolbox](https://github.com/Susa0720/SUSA-Toolbox) 食用最佳。
 
